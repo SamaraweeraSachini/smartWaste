@@ -30,8 +30,11 @@ public class Bin {
     @Column(nullable = false)
     private String zone;
 
-    @Column(nullable = false)
-    private Integer capacityLiters;
+    // ✅ D2: bin capacity (liters)
+    // Used for truck capacity calculation: capacityLiters * fillLevel %
+    @Builder.Default
+    @Column(name = "capacity_liters", nullable = false)
+    private Integer capacityLiters = 120;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -41,7 +44,7 @@ public class Bin {
     @Column(nullable = false)
     private Boolean enabled = true;
 
-    // ✅ STEP 4: simulator pause per bin
+    // ✅ simulator pause per bin
     @Builder.Default
     @Column(nullable = false)
     private Boolean simPaused = false;
@@ -58,6 +61,9 @@ public class Bin {
     private Instant lastSensorAt;
     private Instant lastCollectedAt;
     private Instant lastOverflowAt;
+
+    // ✅ when bin became FULL (used to prioritize stuck-full bins)
+    private Instant lastBecameFullAt;
 
     @Builder.Default
     @Enumerated(EnumType.STRING)

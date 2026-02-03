@@ -19,6 +19,8 @@ public class BinService {
     private static final int NEAR_FULL_THRESHOLD = 70;
     private static final int FULL_THRESHOLD = 90;
     private static final int OVERFLOW_THRESHOLD = 100;
+
+    // keep your existing value
     private static final Duration STALE_AFTER = Duration.ofHours(6);
 
     public List<BinResponse> getAll() {
@@ -43,6 +45,7 @@ public class BinService {
                 .simPaused(false)
                 .fillLevel(0)
                 .overflow(false)
+                .lastBecameFullAt(null)
                 .status(BinStatus.NORMAL)
                 .build();
 
@@ -82,8 +85,10 @@ public class BinService {
         if (value) {
             bin.setStatus(BinStatus.OVERFLOW);
             bin.setLastOverflowAt(Instant.now());
+            // if it becomes overflow, it is not "just full" anymore
+            bin.setLastBecameFullAt(null);
         } else {
-            recomputeStatus(bin);
+            recomputeStatusAndTimestamps(bin);
         }
 
         Bin saved = binRepository.save(bin);
@@ -118,9 +123,10 @@ public class BinService {
             bin.setOverflow(true);
             bin.setStatus(BinStatus.OVERFLOW);
             bin.setLastOverflowAt(Instant.now());
+            bin.setLastBecameFullAt(null);
         } else {
             bin.setOverflow(false);
-            recomputeStatus(bin);
+            recomputeStatusAndTimestamps(bin);
         }
 
         Bin saved = binRepository.save(bin);
@@ -129,34 +135,62 @@ public class BinService {
 
     // ---------- Helpers ----------
 
-    private void recomputeStatus(Bin bin) {
+    // pure status computation (no side effects)
+    private BinStatus computeStatusOnly(Bin bin) {
         if (bin.getLastSensorAt() == null) {
-            bin.setStatus(BinStatus.STALE);
-            return;
+            return BinStatus.STALE;
         }
 
         Instant now = Instant.now();
         if (bin.getLastSensorAt().isBefore(now.minus(STALE_AFTER))) {
-            bin.setStatus(BinStatus.STALE);
-            return;
+            return BinStatus.STALE;
         }
 
         int fill = bin.getFillLevel() != null ? bin.getFillLevel() : 0;
 
         if (fill >= OVERFLOW_THRESHOLD) {
-            bin.setStatus(BinStatus.OVERFLOW);
+            return BinStatus.OVERFLOW;
         } else if (fill >= FULL_THRESHOLD) {
-            bin.setStatus(BinStatus.FULL);
+            return BinStatus.FULL;
         } else if (fill >= NEAR_FULL_THRESHOLD) {
-            bin.setStatus(BinStatus.NEAR_FULL);
+            return BinStatus.NEAR_FULL;
         } else {
-            bin.setStatus(BinStatus.NORMAL);
+            return BinStatus.NORMAL;
+        }
+    }
+
+    // recompute status + maintain lastBecameFullAt correctly
+    private void recomputeStatusAndTimestamps(Bin bin) {
+        BinStatus prev = bin.getStatus();
+        BinStatus next = computeStatusOnly(bin);
+
+        // entering FULL
+        if (next == BinStatus.FULL) {
+            if (bin.getLastBecameFullAt() == null) {
+                // best guess = time of latest sensor
+                bin.setLastBecameFullAt(bin.getLastSensorAt() != null ? bin.getLastSensorAt() : Instant.now());
+            }
+        } else {
+            // leaving FULL
+            if (prev == BinStatus.FULL) {
+                bin.setLastBecameFullAt(null);
+            }
+        }
+
+        bin.setStatus(next);
+
+        // if overflow flag is false but status would be overflow, keep consistent
+        if (next == BinStatus.OVERFLOW) {
+            bin.setOverflow(true);
+            if (bin.getLastOverflowAt() == null) bin.setLastOverflowAt(Instant.now());
         }
     }
 
     private BinResponse toResponse(Bin b) {
+        // compute status for view without mutating DB-side timestamps
+        BinStatus viewStatus = b.getStatus();
         if (b.getStatus() != BinStatus.OVERFLOW) {
-            recomputeStatus(b);
+            viewStatus = computeStatusOnly(b);
         }
 
         return BinResponse.builder()
@@ -174,7 +208,8 @@ public class BinService {
                 .lastSensorAt(b.getLastSensorAt())
                 .lastCollectedAt(b.getLastCollectedAt())
                 .lastOverflowAt(b.getLastOverflowAt())
-                .status(b.getStatus())
+                .lastBecameFullAt(b.getLastBecameFullAt())
+                .status(viewStatus)
                 .build();
     }
 }

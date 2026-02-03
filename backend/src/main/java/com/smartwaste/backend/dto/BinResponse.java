@@ -33,5 +33,8 @@ public class BinResponse {
     private Instant lastCollectedAt;
     private Instant lastOverflowAt;
 
+    // ✅ STEP 7
+    private Instant lastBecameFullAt;
+
     private BinStatus status;
 }
